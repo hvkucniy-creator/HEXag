@@ -28,6 +28,7 @@ use scrawl_capture::{Router, RouterConfig, RouterDirs, RuleKind, Undone};
 
 use super::{SharedOutcomes, lock};
 
+mod antigravity;
 mod io;
 mod last_pick;
 mod opencode;
@@ -218,7 +219,9 @@ pub fn router() -> Router {
     if cfg!(test) {
         router
     } else {
-        router.with_opencode(Arc::new(opencode::Local))
+        router
+            .with_opencode(Arc::new(opencode::Local))
+            .with_antigravity(Arc::new(antigravity::Local))
     }
 }
 
@@ -262,11 +265,17 @@ pub fn recent_sessions(budget: Duration) -> anyhow::Result<Vec<RouteDest>> {
         look::read_candidates(&mut get, &[], &[], 1)
     });
     if read.candidates.is_empty()
+        && !read.antigravity_ready
         && let Some(error) = read.error
     {
         return Err(error);
     }
-    Ok(recent(&read.candidates, &[], now_ms()))
+    Ok(recent_with_antigravity(
+        &read.candidates,
+        &[],
+        now_ms(),
+        read.antigravity_ready,
+    ))
 }
 
 /// Sends the PNG at `png` with `text` into `session`, as the router sends
@@ -1149,10 +1158,14 @@ impl Worker {
         });
         let (session, title) = match found {
             Some(dest) => (dest.session.clone(), dest.name.clone()),
-            None if to.starts_with("ses") => (
-                to.to_owned(),
-                session_name_local(to, to, &current.candidates),
-            ),
+            None if to.starts_with("ses")
+                || scrawl_capture::antigravity::is_session_id(to) =>
+            {
+                (
+                    to.to_owned(),
+                    session_name_local(to, to, &current.candidates),
+                )
+            }
             None => {
                 tracing::info!("the capsule named a session the route doesn't list");
                 return None;
@@ -1294,8 +1307,7 @@ enum Decided {
 }
 
 fn sessions_unread(live: &look::Live) -> Option<String> {
-    live.candidates
-        .is_empty()
+    (live.candidates.is_empty() && !live.antigravity_ready)
         .then(|| live.error.clone())
         .flatten()
 }
@@ -1319,6 +1331,7 @@ pub(super) fn site_of((kind, key): &(RuleKind, String)) -> String {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn answer_for(
     decided: Decided,
     url: Option<&str>,
@@ -1326,6 +1339,18 @@ fn answer_for(
     candidates: &[smart::Candidate],
     now_ms: u64,
     jev_auto_send: bool,
+) -> Answered {
+    answer_for_live(decided, url, site, candidates, now_ms, jev_auto_send, false)
+}
+
+fn answer_for_live(
+    decided: Decided,
+    url: Option<&str>,
+    site: Option<String>,
+    candidates: &[smart::Candidate],
+    now_ms: u64,
+    jev_auto_send: bool,
+    antigravity_ready: bool,
 ) -> Answered {
     let scored = |scored: &smart::Scored| {
         let dest = smart::destination_of(scored, url);
@@ -1336,7 +1361,7 @@ fn answer_for(
             directory: scored.candidate.directory.clone(),
         }
     };
-    let recent = |shown: &[&str]| recent(candidates, shown, now_ms);
+    let recent = |shown: &[&str]| recent_with_antigravity(candidates, shown, now_ms, antigravity_ready);
     let guess = |suggested: Vec<RouteDest>, why: String| {
         let shown: Vec<&str> = suggested.iter().map(|d| d.session.as_str()).collect();
         let recent = recent(&shown);
@@ -1421,21 +1446,40 @@ fn lead_why(to: &smart::Scored) -> String {
         .unwrap_or_default()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn recent(candidates: &[smart::Candidate], shown: &[&str], now_ms: u64) -> Vec<RouteDest> {
+    recent_with_antigravity(candidates, shown, now_ms, false)
+}
+
+fn recent_with_antigravity(
+    candidates: &[smart::Candidate],
+    shown: &[&str],
+    now_ms: u64,
+    antigravity_ready: bool,
+) -> Vec<RouteDest> {
     let mut recent: Vec<_> = candidates
         .iter()
         .filter(|candidate| !shown.contains(&candidate.id.as_str()))
         .collect();
     recent.sort_by_key(|candidate| std::cmp::Reverse(candidate.updated_ms));
-    recent
-        .into_iter()
-        .map(|candidate| RouteDest {
-            session: candidate.id.clone(),
-            name: candidate.label().to_owned(),
-            why: crate::desktop::i18n::event_age_at(candidate.updated_ms, now_ms),
-            directory: candidate.directory.clone(),
-        })
-        .collect()
+    let mut list: Vec<RouteDest> = Vec::with_capacity(recent.len() + usize::from(antigravity_ready));
+    if antigravity_ready
+        && !shown.contains(&scrawl_capture::antigravity::NEW_CHAT_ID)
+    {
+        list.push(RouteDest {
+            session: scrawl_capture::antigravity::NEW_CHAT_ID.to_owned(),
+            name: scrawl_capture::antigravity::NEW_CHAT_TITLE.to_owned(),
+            why: "new chat".to_owned(),
+            directory: None,
+        });
+    }
+    list.extend(recent.into_iter().map(|candidate| RouteDest {
+        session: candidate.id.clone(),
+        name: candidate.label().to_owned(),
+        why: crate::desktop::i18n::event_age_at(candidate.updated_ms, now_ms),
+        directory: candidate.directory.clone(),
+    }));
+    list
 }
 
 fn why(via: &str) -> &str {

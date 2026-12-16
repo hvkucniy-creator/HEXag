@@ -917,6 +917,10 @@ pub fn resolve_opencode_session_with(
 /// Queues a bundle's summary and pointers into an OpenCode session, and remembers the send so
 /// it can be undone (`scrawl router undo`).
 pub fn send_bundle_to_session(bundle_dir: &Path, session: &str) -> Result<()> {
+    if crate::antigravity::is_session_id(session) {
+        crate::antigravity::send_bundle(bundle_dir, session)?;
+        return Ok(());
+    }
     let posted = send_bundle(bundle_dir, session)?;
     let app = load_bundle(bundle_dir)
         .ok()
@@ -989,6 +993,9 @@ fn post_prompt(session: &str, mut body: serde_json::Value) -> Result<Posted> {
 
 /// [`send_bundle_to_session`] without remembering it.
 pub fn send_bundle(bundle_dir: &Path, session: &str) -> Result<Posted> {
+    if crate::antigravity::is_session_id(session) {
+        return crate::antigravity::send_bundle(bundle_dir, session);
+    }
     let (directory, bundle) = load_bundle(bundle_dir)?;
     let summary = summary_of(&bundle, &directory);
     ensure!(
@@ -1155,16 +1162,19 @@ fn inline_contact_sheet(directory: &Path, bundle: &ScrawlBundle) -> Vec<serde_js
 }
 
 /// The host's summary of a bundle ([`crate::env::Summary`]), else its `summary.md`.
-fn summary_of(bundle: &ScrawlBundle, directory: &Path) -> String {
+pub(crate) fn summary_of(bundle: &ScrawlBundle, directory: &Path) -> String {
     match crate::env::get().summary {
         Some(summary) => summary(bundle, directory),
         None => fs::read_to_string(directory.join("summary.md")).unwrap_or_default(),
     }
 }
 
-/// Sends `text` into an OpenCode session as a prompt (`scrawl router deliver`), steering or
-/// queueing per `delivery_mode`.
+/// Sends `text` into an OpenCode or Antigravity session as a prompt (`scrawl router deliver`),
+/// steering or queueing per `delivery_mode`.
 pub fn send_text_to_session(session: &str, text: &str) -> Result<Posted> {
+    if crate::antigravity::is_session_id(session) {
+        return crate::antigravity::send_text_to_session(session, text);
+    }
     ensure!(
         session.starts_with("ses")
             && session
@@ -1175,10 +1185,13 @@ pub fn send_text_to_session(session: &str, text: &str) -> Result<Posted> {
     post_prompt(session, serde_json::json!({ "text": text }))
 }
 
-/// Sends `text` with the PNG at `png` attached into an OpenCode session, as
+/// Sends `text` with the PNG at `png` attached into an OpenCode or Antigravity session, as
 /// [`send_text_to_session`] does: inline as a `data:` URL, so a server on another
 /// machine gets the picture, or by its `file://` URL when it's too big to inline.
 pub fn send_image_to_session(session: &str, text: &str, png: &Path) -> Result<Posted> {
+    if crate::antigravity::is_session_id(session) {
+        return crate::antigravity::send_image_to_session(session, text, png);
+    }
     ensure!(
         session.starts_with("ses")
             && session

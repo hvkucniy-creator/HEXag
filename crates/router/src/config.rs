@@ -29,6 +29,26 @@ impl DeliveryMode {
     }
 }
 
+/// Which agent backends Annotate's F9 session picker queries and lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoutingProviders {
+    #[default]
+    Both,
+    Antigravity,
+    OpenCode,
+}
+
+impl RoutingProviders {
+    pub fn includes_opencode(self) -> bool {
+        matches!(self, Self::Both | Self::OpenCode)
+    }
+
+    pub fn includes_antigravity(self) -> bool {
+        matches!(self, Self::Both | Self::Antigravity)
+    }
+}
+
 /// The router's settings. Scrawl keeps them in `~/.config/scrawl/config.json`
 /// ([`parse_scrawl_config`] reads that file's text); a host may keep them anywhere.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +100,9 @@ pub struct RouterConfig {
     /// Whether a capture of a dev site goes straight to its session (top-level `autoSend`,
     /// default on).
     pub send_captures: bool,
+    /// Which agent backends (`both`, `antigravity`, `opencode`) supply sessions to the picker.
+    #[serde(default)]
+    pub providers: RoutingProviders,
 }
 
 impl Default for RouterConfig {
@@ -101,6 +124,7 @@ impl Default for RouterConfig {
             agent_host: None,
             agent_opencode: None,
             send_captures: true,
+            providers: RoutingProviders::default(),
         }
     }
 }

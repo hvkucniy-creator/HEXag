@@ -258,7 +258,7 @@ pub(super) fn cli_deliver_older(
     forward: Forward,
 ) -> Result<String, String> {
     let dest = match to {
-        Some(to) if to.starts_with("ses") => {
+        Some(to) if to.starts_with("ses") || scrawl_capture::antigravity::is_session_id(to) => {
             let title = router.run(|| session_name::session_name(to, to, &[]));
             Destination {
                 title,
@@ -268,7 +268,7 @@ pub(super) fn cli_deliver_older(
                 directory: None,
             }
         }
-        Some(_) => return Err("an older capture is sent to a session id (ses…)".into()),
+        Some(_) => return Err("an older capture is sent to a session id (ses… or ag:…)".into()),
         None => {
             recorded_destination(bundle).ok_or("it was never sent anywhere; say where with --to")?
         }
