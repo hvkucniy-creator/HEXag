@@ -13,18 +13,24 @@
 
 ## Quick install (Windows x64 Release)
 
-1. Download and extract the latest **HEXag Windows x64** archive from [GitHub Releases](../../releases).
-2. Run the installer script in PowerShell:
+### Option 1 — One-click installer (Recommended)
+
+1. Download **`HEXagSetup-3.8.1-antigravity-windows-x64.exe`** from [GitHub Releases](../../releases) and run it (no administrator rights needed).
+   *(Because this community fork build is unsigned, Windows SmartScreen may prompt — click **More info → Run anyway**.)*
+2. The installer automatically:
+   - Installs `hex.exe` and `hex.com` into `%APPDATA%\hex\versions\3.8.1-antigravity\` (adding `hex` to PATH and Start Menu).
+   - Installs the Antigravity sidecar bridge into `~/.gemini/config/sidecars/hex-bridge/` and enables it in `~/.gemini/config/config.json`.
+   - Installs the `hex-annotate` skill into `~/.gemini/config/skills/hex-annotate/SKILL.md`.
+   - Launches HEXag in the system tray.
+
+### Option 2 — Portable ZIP + PowerShell script
+
+1. Download and extract **`HEXag-3.8.1-antigravity-windows-x64.zip`** from [GitHub Releases](../../releases).
+2. Run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-hexag.ps1
 ```
-
-This will:
-- Install `hex.exe` into `%APPDATA%\hex\versions\3.8.1-antigravity\` (keeping any existing official Hex version untouched as a backup) and update `current-version` & Start Menu shortcut.
-- Install the Antigravity sidecar bridge into `~/.gemini/config/sidecars/hex-bridge/` and enable it in `~/.gemini/config/config.json`.
-- Install the `hex-annotate` skill into `~/.gemini/config/skills/hex-annotate/SKILL.md`.
-- Launch HEXag in the system tray.
 
 > **Requirements:** Google Antigravity Desktop App and Node.js 20+ on `PATH` (for the lightweight sidecar bridge; zero npm dependencies).
 
