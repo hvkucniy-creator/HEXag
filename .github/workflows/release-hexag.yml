@@ -1,0 +1,187 @@
+name: Build & Release HEXag (Windows x64)
+
+# Builds HEXag (hex.exe with Vulkan GPU + hex.com console shim), packages
+# HEXagSetup-<version>-windows-x64.exe (Inno Setup) and the portable .zip,
+# generates SHA256SUMS.txt, and attaches them to a GitHub Release when
+# triggered by a `v*-antigravity` tag (or uploads as workflow artifacts on
+# manual `workflow_dispatch`).
+on:
+  push:
+    tags:
+      - "v*-antigravity"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label (e.g. 3.8.1-antigravity)"
+        required: false
+        default: "3.8.1-antigravity"
+        type: string
+      publish_release:
+        description: "Create/update GitHub Release v<version> from this run"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-hexag-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    name: Windows x64 (Vulkan + Installer)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      TRANSCRIBE_CMAKE_ARGS: -DGGML_NATIVE=OFF
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF_NAME
+            $ver = $tag -replace '^v', ''
+          } else {
+            $ver = "${{ inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "3.8.1-antigravity" }
+            $tag = "v$ver"
+          }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          env-vars: INCLUDE LIB ImageVersion
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@30ba978f977e81b72d091fc8888feb1fb26f9aff # v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: Install SPIRV-Headers for Vulkan backend
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+
+      - name: Build hex.exe and hex-console
+        shell: pwsh
+        run: |
+          cargo build --locked --release --bin hex
+          if ($LASTEXITCODE -ne 0) { throw "hex build failed" }
+          cargo build --locked --release -p hex-console
+          if ($LASTEXITCODE -ne 0) { throw "hex-console build failed" }
+
+      - name: Verify static CRT, delay-loaded Vulkan, and GUI subsystem
+        shell: pwsh
+        run: |
+          $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $imports = & $dumpbin.FullName /dependents target\release\hex.exe
+          $redist = $imports | Select-String -Pattern 'VCRUNTIME|MSVCP|vcomp'
+          if ($redist) { throw "hex.exe imports Visual C++ runtime DLLs: $redist" }
+          $static = ($imports -join "`n") -split 'delay load dependencies' | Select-Object -First 1
+          if ($static -match 'vulkan-1\.dll') { throw "hex.exe imports vulkan-1.dll at load time" }
+          $headers = & $dumpbin.FullName /headers target\release\hex.exe
+          if (-not ($headers | Select-String -SimpleMatch 'subsystem (Windows GUI)')) {
+            throw "hex.exe is not a Windows GUI program"
+          }
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object Source)
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --version=6.7.1 --yes --no-progress | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+          }
+
+      - name: Package installer, portable ZIP, and SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $outDir = Join-Path $env:RUNNER_TEMP "release-dist"
+          $stage = Join-Path $env:RUNNER_TEMP "release-stage"
+          New-Item -ItemType Directory -Force -Path $outDir, "$stage\sidecar\hex-bridge", "$stage\skills\hex-annotate" | Out-Null
+
+          powershell -ExecutionPolicy Bypass -File scripts\build-hexag-installer.ps1 `
+            -Version $ver `
+            -Arch x64 `
+            -Executable target\release\hex.exe `
+            -Console target\release\hex-console.exe `
+            -OutDir $outDir
+          if ($LASTEXITCODE -ne 0) { throw "build-hexag-installer.ps1 failed" }
+
+          Copy-Item target\release\hex.exe "$stage\hex.exe"
+          Copy-Item target\release\hex-console.exe "$stage\hex.com"
+          Copy-Item scripts\install-hexag.ps1 "$stage\install-hexag.ps1"
+          Copy-Item sidecar\hex-bridge\* "$stage\sidecar\hex-bridge\"
+          Copy-Item skills\hex-annotate\SKILL.md "$stage\skills\hex-annotate\SKILL.md"
+          Copy-Item README-ANTIGRAVITY.md "$stage\README-ANTIGRAVITY.md"
+
+          $zipName = "HEXag-$ver-windows-x64.zip"
+          $zipPath = Join-Path $outDir $zipName
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipPath -CompressionLevel Optimal
+
+          $setupName = "HEXagSetup-$ver-windows-x64.exe"
+          $setupPath = Join-Path $outDir $setupName
+          $setupHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          @(
+            "$setupHash  $setupName"
+            "$zipHash  $zipName"
+          ) | Set-Content -Path (Join-Path $outDir "SHA256SUMS.txt") -Encoding ASCII
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hexag-windows-x64-${{ steps.meta.outputs.version }}
+          path: ${{ runner.temp }}/release-dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $outDir = Join-Path $env:RUNNER_TEMP "release-dist"
+          $assets = @(
+            (Join-Path $outDir "HEXagSetup-$ver-windows-x64.exe"),
+            (Join-Path $outDir "HEXag-$ver-windows-x64.zip"),
+            (Join-Path $outDir "SHA256SUMS.txt")
+          )
+          $exists = gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag @assets `
+              --repo $env:GITHUB_REPOSITORY `
+              --target $env:GITHUB_SHA `
+              --title "HEXag v$ver (Windows x64)" `
+              --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub release" }
