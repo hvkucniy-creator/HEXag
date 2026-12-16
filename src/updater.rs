@@ -519,7 +519,10 @@ impl Updater {
         let method = platform::method();
         let disabled = if option_env!("HEX_TEST_BUILD") == Some("1") || updates_off_by_env() {
             Some(DesktopUpdateStatus::Unavailable)
-        } else if crate::app_paths::is_local_build() {
+        } else if option_env!("HEXAG_ALLOW_UPDATES") != Some("1")
+            || crate::app_paths::is_local_build()
+        {
+            // HEXag fork: never auto-overwrite with upstream anomalyco/hex releases.
             Some(DesktopUpdateStatus::SourceBuild)
         } else if managed_by_policy() {
             Some(DesktopUpdateStatus::Managed)

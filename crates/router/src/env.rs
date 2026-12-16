@@ -68,6 +68,18 @@ pub trait OpenCode: Send + Sync {
     }
 }
 
+/// Where Antigravity's local sidecar bridge answers (`desktop::antigravity_service`).
+pub trait Antigravity: Send + Sync {
+    /// One authenticated request to the Antigravity bridge, or `None` when not running.
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Option<anyhow::Result<Reply>>;
+}
+
 #[derive(Clone, Default)]
 pub struct Env {
     #[cfg(test)]
@@ -81,6 +93,8 @@ pub struct Env {
     pub as_png: Option<AsPng>,
     /// Configured by a host that reaches OpenCode another way (`desktop::opencode_service`).
     pub opencode: Option<Arc<dyn OpenCode>>,
+    /// Configured by a host that reaches Antigravity's sidecar bridge (`desktop::antigravity_service`).
+    pub antigravity: Option<Arc<dyn Antigravity>>,
     /// Configured by a host: reads this Mac's OpenCode history and sessions' last lines. Off
     /// when nothing configured the router (tests).
     pub live: bool,

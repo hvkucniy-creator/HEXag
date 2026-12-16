@@ -88,6 +88,8 @@ pub struct Live {
     pub dev_build: Option<PathBuf>,
     pub clues: Vec<Clue>,
     pub candidates: Vec<Candidate>,
+    /// True when Antigravity's local sidecar bridge answered, even with 0 prior chats.
+    pub antigravity_ready: bool,
     /// Why the sessions couldn't be read, when they couldn't.
     pub error: Option<String>,
 }
@@ -157,6 +159,7 @@ pub fn look_live_observed(
     let mut local = Duration::ZERO;
     let Read {
         mut candidates,
+        antigravity_ready,
         error,
     } = read::while_looking(senses.hooks.api, left().min(super::LOOK_BUDGET), || {
         url = (senses.tab)(front, target, pid);
@@ -188,7 +191,7 @@ pub fn look_live_observed(
         local = started.elapsed();
         targets(&clues, None, &also)
     });
-    let error = read_error(error, candidates.is_empty());
+    let error = read_error(error, candidates.is_empty() && !antigravity_ready);
     clues.extend(pane.and_then(|pane| open_session_clue(&pane, &candidates)));
     let looked = started.elapsed();
     if !left().is_zero() {
@@ -207,6 +210,7 @@ pub fn look_live_observed(
         dev_build,
         clues,
         candidates,
+        antigravity_ready,
         error,
     }
 }
@@ -436,8 +440,12 @@ pub(crate) fn read_with(
     senses: &Senses,
 ) -> (Vec<Candidate>, Option<String>) {
     let (roots, ids) = targets(clues, address, also);
-    let Read { candidates, error } = read::parallel(senses.hooks.api, &roots, &ids, budget);
-    let error = read_error(error, candidates.is_empty());
+    let Read {
+        candidates,
+        antigravity_ready,
+        error,
+    } = read::parallel(senses.hooks.api, &roots, &ids, budget);
+    let error = read_error(error, candidates.is_empty() && !antigravity_ready);
     (candidates, error)
 }
 
@@ -591,10 +599,12 @@ pub fn app_rule_clue(bundle_id: &str, apps: &[(String, PathBuf)]) -> Option<Clue
     ))
 }
 
-/// What an app or terminal rule's target points at: a `ses_` ID, else a folder and its tree.
+/// What an app or terminal rule's target points at: a `ses_` or `ag:` ID, else a folder and its tree.
 fn rule_pointer(to: &Path) -> Pointer {
     let text = to.to_string_lossy();
-    if text.starts_with("ses_") && !text.contains('/') {
+    if (text.starts_with("ses_") && !text.contains('/'))
+        || crate::antigravity::is_session_id(&text)
+    {
         Pointer::Session {
             id: text.into_owned(),
             directory: None,
@@ -1205,6 +1215,8 @@ fn candidate(session: OpenCodeSession, repos: &mut HashMap<PathBuf, Option<PathB
 #[derive(Debug)]
 pub struct Read {
     pub candidates: Vec<Candidate>,
+    /// True when Antigravity's local sidecar bridge answered, even with 0 prior chats.
+    pub antigravity_ready: bool,
     /// The first read that failed (a page timing out); the reads after it were still tried.
     pub error: Option<anyhow::Error>,
 }
@@ -1214,41 +1226,105 @@ pub struct Read {
 /// read before it and the reads after it are still tried, so a folder or session a rule names
 /// is read even when the newest pages can't be; the first failure is kept in [`Read::error`].
 pub fn read_candidates(get: &mut ApiGet, roots: &[PathBuf], ids: &[String], pages: usize) -> Read {
+    let env = crate::env::get();
+    let providers = env.config.providers;
+    let use_ag = providers.includes_antigravity() && env.antigravity.is_some();
+    let use_oc = providers.includes_opencode() || env.antigravity.is_none();
+
     let mut raw: Vec<OpenCodeSession> = Vec::new();
     let add = |raw: &mut Vec<OpenCodeSession>, session: OpenCodeSession| {
         if !raw.iter().any(|s| s.id == session.id) {
             raw.push(session);
         }
     };
-    let mut error = None;
-    if let Err(err) = find_root_session(get, "", pages, |session| {
-        add(&mut raw, session.clone());
-        Scan::Skip
-    }) {
-        error = Some(err);
-    }
-    for root in roots {
-        if super::smart::is_home_or_root(root) {
-            continue;
+    let mut oc_error = None;
+    let mut oc_ok = false;
+    if use_oc {
+        if pages > 0 {
+            match find_root_session(get, "", pages, |session| {
+                add(&mut raw, session.clone());
+                Scan::Skip
+            }) {
+                Ok(_) => oc_ok = true,
+                Err(err) => oc_error = Some(err),
+            }
         }
-        let query = format!("&directory={}", query_escape(&root.to_string_lossy()));
-        if let Err(err) = find_root_session(get, &query, 1, |session| {
-            add(&mut raw, session.clone());
-            Scan::Skip
-        }) {
-            error.get_or_insert(err);
+        for root in roots {
+            if super::smart::is_home_or_root(root) {
+                continue;
+            }
+            let query = format!("&directory={}", query_escape(&root.to_string_lossy()));
+            match find_root_session(get, &query, 1, |session| {
+                add(&mut raw, session.clone());
+                Scan::Skip
+            }) {
+                Ok(_) => oc_ok = true,
+                Err(err) => {
+                    oc_error.get_or_insert(err);
+                }
+            }
         }
-    }
-    for id in ids {
-        if !raw.iter().any(|s| &s.id == id)
-            && let Ok(session) = get_session(get, id)
-        {
-            add(&mut raw, session);
+        for id in ids {
+            if crate::antigravity::is_session_id(id) {
+                continue;
+            }
+            if !raw.iter().any(|s| &s.id == id)
+                && let Ok(session) = get_session(get, id)
+            {
+                add(&mut raw, session);
+                oc_ok = true;
+            }
         }
     }
     let mut repos = HashMap::new();
+    let mut candidates: Vec<Candidate> =
+        raw.into_iter().map(|s| candidate(s, &mut repos)).collect();
+
+    let mut antigravity_ready = false;
+    let mut ag_error = None;
+    if use_ag {
+        let ag_timeout = Duration::from_secs(3);
+        if pages > 0 {
+            match crate::antigravity::list_candidates(ag_timeout) {
+                Ok(ag_list) => {
+                    antigravity_ready = true;
+                    for item in ag_list {
+                        if !candidates.iter().any(|c| c.id == item.id) {
+                            candidates.push(item);
+                        }
+                    }
+                }
+                Err(err) => {
+                    ag_error = Some(err);
+                }
+            }
+        }
+        for id in ids {
+            if !crate::antigravity::is_session_id(id) || crate::antigravity::is_new_chat(id) {
+                continue;
+            }
+            if !candidates.iter().any(|c| &c.id == id)
+                && let Ok(item) = crate::antigravity::get_candidate(id, ag_timeout)
+            {
+                candidates.push(item);
+                antigravity_ready = true;
+            }
+        }
+    }
+
+    let error = if use_ag && antigravity_ready {
+        None
+    } else if use_ag && !use_oc {
+        ag_error
+    } else if use_oc {
+        oc_error.or_else(|| (!oc_ok).then_some(ag_error).flatten())
+    } else {
+        ag_error
+    };
+
     Read {
-        candidates: raw.into_iter().map(|s| candidate(s, &mut repos)).collect(),
+        candidates,
+        antigravity_ready,
         error,
     }
 }

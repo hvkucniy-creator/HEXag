@@ -2,6 +2,7 @@
 //! back. Hex calls [`Router`]; the host owns the settings ([`RouterConfig`]) and the folders
 //! ([`RouterDirs`]).
 
+pub mod antigravity;
 pub mod bundle;
 pub mod config;
 pub mod delivery;
@@ -19,8 +20,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 
 pub use config::{
-    DeliveryMode, RouterConfig, RouterDirs, parse_scrawl_config, parse_scrawl_config_with_warnings,
-    router_config_from_scrawl,
+    DeliveryMode, RouterConfig, RouterDirs, RoutingProviders, parse_scrawl_config,
+    parse_scrawl_config_with_warnings, router_config_from_scrawl,
 };
 pub use routing::jev::Action;
 pub use routing::policy::{AutoSend, OfferRule, RuleKind};
@@ -69,6 +70,11 @@ impl Router {
     /// this machine's registration directly.
     pub fn with_opencode(self, opencode: Arc<dyn env::OpenCode>) -> Self {
         self.with(|env| env.opencode = Some(opencode))
+    }
+
+    /// The host's way to Antigravity's local sidecar bridge (`desktop::antigravity_service`).
+    pub fn with_antigravity(self, antigravity: Arc<dyn env::Antigravity>) -> Self {
+        self.with(|env| env.antigravity = Some(antigravity))
     }
 
     /// The host's outbound HTTPS client (`src/net` in Hex) for Jev gateway calls.

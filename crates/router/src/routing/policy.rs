@@ -666,7 +666,10 @@ pub fn rule_target(kind: RuleKind, key: &str, target: &str) -> Result<(String, S
             bail!("a terminal opens in {key} before it's about anything, so no rule")
         }
     }
-    let target = if target.starts_with("ses_") || target.starts_with('~') {
+    let target = if target.starts_with("ses_")
+        || crate::antigravity::is_session_id(target)
+        || target.starts_with('~')
+    {
         target.to_owned()
     } else {
         let path = PathBuf::from(target);

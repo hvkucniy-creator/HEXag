@@ -194,7 +194,9 @@ pub fn site_rule(url: &str, sites: &[(String, PathBuf)]) -> Option<(String, Site
         .max_by_key(|(rank, prefix, _)| (*rank, !prefix.trim().contains("://")))
         .map(|(_, prefix, to)| {
             let text = to.to_string_lossy();
-            let target = if text.starts_with("ses_") && !text.contains('/') {
+            let target = if (text.starts_with("ses_") && !text.contains('/'))
+                || crate::antigravity::is_session_id(&text)
+            {
                 SiteTarget::Session(text.into_owned())
             } else {
                 SiteTarget::Folder(to.clone())
@@ -1682,6 +1684,7 @@ mod tests {
                 "http://localhost:5173 registered with data-session",
             )],
             candidates: Vec::new(),
+            antigravity_ready: false,
             error: Some(error.into()),
         };
         let (judgement, url) = judge_capture(&dir, &bundle, live);

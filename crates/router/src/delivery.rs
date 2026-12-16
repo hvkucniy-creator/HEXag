@@ -27,10 +27,10 @@ const GIVE_UP_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 /// Nor more tries than this, whatever the backoff.
 const MAX_ATTEMPTS: u32 = 20;
 
-/// Whether OpenCode permanently refused the send (HTTP 400, 401, 403, or 404).
+/// Whether OpenCode or Antigravity permanently refused the send (HTTP 400, 401, 403, or 404).
 pub fn permanent_error(err: &anyhow::Error) -> bool {
     matches!(
-        crate::opencode::http_status(err),
+        crate::opencode::http_status(err).or_else(|| crate::antigravity::http_status(err)),
         Some(400 | 401 | 403 | 404)
     ) || err.chain().any(|cause| {
         let text = cause.to_string();

@@ -1,0 +1,7 @@
+{
+  "display_name": "Hex Antigravity Bridge",
+  "description": "Local loopback bridge allowing HEXag (Hex fork) to list Antigravity conversations, send F9 annotations into active chats, and create new chats.",
+  "command": "node",
+  "args": ["server.mjs"],
+  "restart_policy": "always"
+}

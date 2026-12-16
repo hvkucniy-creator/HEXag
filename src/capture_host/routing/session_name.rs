@@ -7,7 +7,8 @@ const SESSION: &str = "session";
 
 /// Whether `name` is a raw session id rather than a title.
 fn is_session_id(name: &str) -> bool {
-    name.trim().starts_with("ses_")
+    let trimmed = name.trim();
+    trimmed.starts_with("ses_") || scrawl_capture::antigravity::is_session_id(trimmed)
 }
 
 /// `name` when it is a real name: never the raw `ses…` id the router falls
@@ -58,6 +59,9 @@ pub(super) fn session_name_by(
 fn server_title(session: &str) -> Option<String> {
     if cfg!(test) {
         return None;
+    }
+    if scrawl_capture::antigravity::is_session_id(session) {
+        return scrawl_capture::antigravity::get_title(session, routing::SESSIONS_BUDGET);
     }
     let mut api = routing::within(routing::Hooks::default().api, routing::SESSIONS_BUDGET);
     scrawl_capture::opencode::get_session(&mut api, session)

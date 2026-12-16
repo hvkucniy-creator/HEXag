@@ -156,13 +156,14 @@ impl Worker {
             };
             smart::decide(&evidence, smart::Policy::Weigh)
         });
-        let mut answered = answer_for(
+        let mut answered = answer_for_live(
             Decided::Judged(early.decision),
             live.url.as_deref(),
             site,
             &live.candidates,
             now_ms(),
             look.router.config().jev_auto_send(),
+            live.antigravity_ready,
         );
         if answered.send.is_none() {
             answered.answer = match ruled.clues.first().map(|c| &c.pointer) {
@@ -377,7 +378,7 @@ impl Worker {
                 update.live.dev_build.as_deref(),
             );
             let site = live_rule.as_ref().or(current.rule.as_ref()).map(site_of);
-            let answered = answer_for(
+            let answered = answer_for_live(
                 judged(
                     update.judgement.decision.clone(),
                     sessions_unread(&update.live).as_deref(),
@@ -387,6 +388,7 @@ impl Worker {
                 &update.live.candidates,
                 now_ms(),
                 current.router.config().jev_auto_send(),
+                update.live.antigravity_ready,
             );
             let live_scope = rule_match::rule_match_with_dev_build(
                 update.live.url.as_deref(),

@@ -54,7 +54,10 @@ fn merge(into: &mut Read, other: Read) {
             into.candidates.push(candidate);
         }
     }
-    if into.error.is_none() {
+    into.antigravity_ready |= other.antigravity_ready;
+    if into.antigravity_ready {
+        into.error = None;
+    } else if into.error.is_none() {
         into.error = other.error;
     }
 }

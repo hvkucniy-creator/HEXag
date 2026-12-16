@@ -10,6 +10,7 @@ mod setup;
 
 use crate::rune_ui::lists::row_button;
 use rune::{El, Tx, col, row, text};
+use scrawl_capture::RoutingProviders;
 use scrawl_capture::retention::{Policy, Preset};
 
 use super::controls::{
@@ -362,7 +363,53 @@ fn after_rows(ui: &Ui, p: Paint, view: &ScrawlView, layer: &mut Vec<El>) -> Vec<
     }
     let kept = retention_description(policy);
     let folder = folder_label(&ui.settings.capture.captures_dir());
+    let providers = ui.settings.capture.routing.config().providers;
+    let provider_choices = [
+        (RoutingProviders::Both, "Antigravity + OpenCode"),
+        (RoutingProviders::Antigravity, "Antigravity only"),
+        (RoutingProviders::OpenCode, "OpenCode only"),
+    ]
+    .into_iter()
+    .map(|(value, label)| Choice {
+        label: label.to_owned(),
+        detail: None,
+        selected: value == providers,
+        choose: Box::new(move |ui: &mut Ui| {
+            ui.open = None;
+            ui.update(|settings| {
+                settings.capture.routing.update(|config| {
+                    config.providers = value;
+                });
+            });
+        }),
+    })
+    .collect();
+    let provider_label = match providers {
+        RoutingProviders::Both => "Antigravity + OpenCode",
+        RoutingProviders::Antigravity => "Antigravity only",
+        RoutingProviders::OpenCode => "OpenCode only",
+    };
     let mut rows = vec![
+        icon_row(
+            p,
+            "capture-providers",
+            &rune_theme_opencode::icons::SPEECH_BUBBLE,
+            "Chat providers",
+            Some("Sessions offered in the F9 picker"),
+            select(
+                p,
+                "capture-providers-menu",
+                "Chat providers",
+                provider_label,
+                ui.open == Some(Menu::CaptureProviders),
+                provider_choices,
+                |ui: &mut Ui| {
+                    ui.open = (ui.open != Some(Menu::CaptureProviders))
+                        .then_some(Menu::CaptureProviders);
+                },
+                layer,
+            ),
+        ),
         routing_rules::settings_row(ui, p),
         icon_row(
             p,

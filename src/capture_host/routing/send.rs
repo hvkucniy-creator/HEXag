@@ -670,22 +670,26 @@ pub(super) fn deliver(
         }
         let (delivery, posted) =
             delivery::deliver_by(bundle, &dest.session, &dest.title, None, forward);
-        let undo = posted.map(|posted| {
-            let sent = undo::remember(
-                &dest.session,
-                Some(&dest.title),
-                &posted,
-                undo::Origin {
-                    kind: "capture".into(),
-                    bundle: Some(bundle.to_path_buf()),
-                    app,
-                    ..undo::Origin::default()
-                },
-            );
-            Sent {
-                delivery_id: sent.delivery_id,
-            }
-        });
+        let undo = if scrawl_capture::antigravity::is_session_id(&dest.session) {
+            None
+        } else {
+            posted.map(|posted| {
+                let sent = undo::remember(
+                    &dest.session,
+                    Some(&dest.title),
+                    &posted,
+                    undo::Origin {
+                        kind: "capture".into(),
+                        bundle: Some(bundle.to_path_buf()),
+                        app,
+                        ..undo::Origin::default()
+                    },
+                );
+                Sent {
+                    delivery_id: sent.delivery_id,
+                }
+            })
+        };
         let to = dest.title.clone();
         let agent_host = router.config().agent_host().is_some();
         match delivery {
@@ -763,7 +767,10 @@ pub(super) fn unreachable_why(error: &str) -> String {
         AUTH_REFUSED.into()
     } else if error.contains("didn't answer in time") || error.contains("took over") {
         "didn't answer in time".into()
-    } else if error.contains("Could not reach server") {
+    } else if error.contains("Could not reach server")
+        || error.contains("Antigravity bridge isn't running")
+        || error.contains("could not reach Antigravity")
+    {
         "it isn't running".into()
     } else {
         error.to_owned()
@@ -796,6 +803,14 @@ pub(super) fn send_why(error: &str, agent_host: bool) -> String {
     if let Some(said) = error.strip_prefix("OpenCode said: ") {
         let said = said.split(": OpenCode API failed").next().unwrap_or(said);
         return fit(said.lines().next().unwrap_or(said));
+    }
+    if error.contains("Antigravity bridge isn't running")
+        || error.contains("could not reach Antigravity")
+    {
+        return "Antigravity isn't running".into();
+    }
+    if error.contains("Antigravity") && error.contains("didn't answer in time") {
+        return "Antigravity didn't answer".into();
     }
     if error.starts_with("Could not reach server") {
         "OpenCode isn't running".into()

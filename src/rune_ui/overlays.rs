@@ -42,6 +42,9 @@ pub(crate) enum Menu {
     /// How long annotations are kept (the Annotate pane).
     #[cfg(hex_capture)]
     CaptureRetention,
+    /// Which chat providers (Antigravity / OpenCode) appear in the F9 picker.
+    #[cfg(hex_capture)]
+    CaptureProviders,
     /// A settings row's quiet select, by the row's key.
     Pick(&'static str),
     /// A detected call provider's policy, by its row.

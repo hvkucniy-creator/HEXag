@@ -528,9 +528,9 @@ pub(crate) fn settings_row(ui: &Ui, p: Paint) -> El {
     .on_press(open)
 }
 
-/// Resolves a rule target (`ses_…` or project folder) to its glyph and label.
+/// Resolves a rule target (`ses_…`, `ag:…`, or project folder) to its glyph and label.
 fn target_display(ui: &Ui, target: &str) -> (&'static rune::Icon, String) {
-    if target.starts_with("ses_") {
+    if target.starts_with("ses_") || scrawl_capture::antigravity::is_session_id(target) {
         let label = ui
             .routing
             .sessions
@@ -671,7 +671,9 @@ fn destination_options(ui: &Ui, target: &str) -> PickerChoices {
     }
     if !choices.targets.iter().any(|saved| saved == target) {
         let (_, label) = target_display(ui, target);
-        let detail = if target.starts_with("ses_") {
+        let detail = if target.starts_with("ses_")
+            || scrawl_capture::antigravity::is_session_id(target)
+        {
             tr("Specific session")
         } else {
             tr("Project folder")

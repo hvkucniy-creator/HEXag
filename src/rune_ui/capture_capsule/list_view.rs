@@ -36,6 +36,14 @@ pub(super) fn list_view(
         body = body.child(search_field(p, typed, caret_on).mb(FIELD_GAP));
     }
     let split = list.suggested.min(list.rows.len());
+    let has_antigravity = list
+        .rows
+        .iter()
+        .any(|d| scrawl_capture::antigravity::is_session_id(&d.session));
+    let has_opencode = list
+        .rows
+        .iter()
+        .any(|d| !scrawl_capture::antigravity::is_session_id(&d.session));
     let sections = [
         (tr("Suggested"), 0..split),
         (tr("Recent"), split..list.rows.len()),
@@ -58,9 +66,14 @@ pub(super) fn list_view(
             let dest = &list.rows[n];
             let highlighted = (!suggesting || list.arrows) && n == list.selected;
             let send_w = send_hint_width();
+            let badge_spec = provider_badge(dest, has_antigravity, has_opencode);
+            let badge_reserve = badge_spec
+                .map(|(tag, _)| measure(tag, small()) + 10.0 + ROW_PX)
+                .unwrap_or(0.0);
             // The name keeps its width; a long reason is cut first, to no
             // less than two fifths of the row.
-            let content = w - 2.0 * LIST_PAD - 2.0 * ROW_PX - 2.0 * ROW_PX;
+            let content = (w - 2.0 * LIST_PAD - 2.0 * ROW_PX - 2.0 * ROW_PX - badge_reserve)
+                .max(60.0);
             let why_room = (content - measure(&dest.name, medium())).max(content * 0.4);
             let why = ellipsize(&dest.why, small(), why_room);
             let trail = if highlighted {
@@ -68,7 +81,7 @@ pub(super) fn list_view(
             } else {
                 measure(&why, small())
             };
-            let max = content - trail;
+            let max = (content - trail).max(24.0);
             let reason = label(
                 &why,
                 small(),
@@ -93,7 +106,25 @@ pub(super) fn list_view(
                 .px(ROW_PX)
                 .gap(ROW_PX)
                 .radius(ROW_RADIUS)
-                .press(k.c.pressed)
+                .press(k.c.pressed);
+            if let Some((tag, accent_badge)) = badge_spec {
+                let (fill, ink) = if accent_badge {
+                    (p.k.alpha(p.accent(), 0.16), p.accent())
+                } else {
+                    (k.c.layer_02, p.muted())
+                };
+                entry = entry.child(
+                    el().key(format!("badge-{}", dest.session))
+                        .px(5.0)
+                        .h(18.0)
+                        .radius(4.0)
+                        .fill(fill)
+                        .center()
+                        .child(label(tag, small(), ink))
+                        .a11y_hidden(),
+                );
+            }
+            let mut entry = entry
                 .child(label(
                     &ellipsize(&dest.name, medium(), max),
                     medium(),
@@ -141,6 +172,25 @@ pub(super) fn list_view(
         (_, Footer::Search { .. }) => Some(search_hints(p, false, false, list.queued, w)),
     };
     list_panel(p, body, footer, x, w, h, blur)
+}
+
+/// Compact provider badge for a row when Antigravity sessions are present.
+/// Returns `(tag, accent_styled)`. OpenCode-only lists omit badges to match
+/// upstream Hex visually.
+fn provider_badge(
+    dest: &super::flow::Dest,
+    has_antigravity: bool,
+    has_opencode: bool,
+) -> Option<(&'static str, bool)> {
+    if scrawl_capture::antigravity::is_new_chat(&dest.session) {
+        Some(("+AG", true))
+    } else if scrawl_capture::antigravity::is_session_id(&dest.session) {
+        Some(("AG", true))
+    } else if has_antigravity && has_opencode {
+        Some(("OC", false))
+    } else {
+        None
+    }
 }
 
 /// What ⏎ does on the highlighted row: the word on the names' baseline,
